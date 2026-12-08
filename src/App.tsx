@@ -10,6 +10,7 @@ import type { Assessment, Criterion, Evidence, SourceDocument } from "./types";
 
 const statusLabel = { supported: "Meets", partial: "Partial", unknown: "Unverified", conflict: "Conflict" };
 const statusRank = { supported: 3, partial: 2, unknown: 1, conflict: 0 };
+const staticDemo = import.meta.env.PROD && !import.meta.env.VITE_API_BASE;
 
 function App() {
   const [assessments, setAssessments] = useState<Assessment[]>(() => {
@@ -94,16 +95,23 @@ function App() {
           setToast("This browser demo supports up to 8 uploaded files and 1.2 million extracted characters.");
           break;
         }
-        const form = new FormData(); form.append("file", file);
-        const response = await fetch("/api/extract", { method: "POST", body: form });
-        const result = await response.json() as { text?: string; detail?: string };
-        if (!response.ok || !result.text) throw new Error(result.detail || "Extraction failed");
-        if (newCharacters + result.text.length > 1_200_000) {
+        let extractedText: string;
+        if (staticDemo) {
+          if (!/\.(txt|md|csv)$/i.test(file.name)) throw new Error("The public demo accepts TXT, Markdown, and CSV. PDF/DOCX extraction needs the local API.");
+          extractedText = await file.text();
+        } else {
+          const form = new FormData(); form.append("file", file);
+          const response = await fetch("/api/extract", { method: "POST", body: form });
+          const result = await response.json() as { text?: string; detail?: string };
+          if (!response.ok || !result.text) throw new Error(result.detail || "Extraction failed");
+          extractedText = result.text;
+        }
+        if (newCharacters + extractedText.length > 1_200_000) {
           setToast("This upload would exceed the 1.2 million character browser storage limit.");
           break;
         }
-        newCharacters += result.text.length; newUploads += 1;
-        const doc: SourceDocument = { id: crypto.randomUUID(), name: file.name, vendorId: "uploaded", text: result.text, createdAt: "Just now" };
+        newCharacters += extractedText.length; newUploads += 1;
+        const doc: SourceDocument = { id: crypto.randomUUID(), name: file.name, vendorId: "uploaded", text: extractedText, createdAt: "Just now" };
         setSources((old) => [...old, doc]); added += 1;
       } catch (error) {
         setToast(error instanceof Error ? error.message : "Could not extract this file. Start the API and try again.");
@@ -114,6 +122,7 @@ function App() {
   };
 
   const runAnalysis = async () => {
+    if (staticDemo) { setToast("AI analysis is not enabled on the public demo. Run the local API for AI-assisted review."); return; }
     const docs = sources.filter((source) => source.text.trim());
     if (!docs.length) { setToast("Add a source document before running an analysis."); return; }
     setBusy(true);
@@ -199,7 +208,7 @@ function App() {
 
           <section className="content-grid">
             <div className="comparison-column">
-              <div className="section-heading"><div><h2>Evidence comparison</h2><p>How well each proposal meets your requirements</p></div><div className="table-actions"><label className="search-box"><Search size={15} /><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Find a vendor" /></label><button className="square-button" onClick={runAnalysis} disabled={busy} title="Analyze uploaded documents"><Sparkles size={16} /></button><button className="square-button" onClick={() => inputRef.current?.click()} title="Add source documents"><Upload size={16} /></button><input ref={inputRef} type="file" hidden multiple accept=".pdf,.docx,.txt,.md,.csv" onChange={(e) => { void handleUpload(e.target.files); e.target.value = ""; }} /></div></div>
+              <div className="section-heading"><div><h2>Evidence comparison</h2><p>How well each proposal meets your requirements</p></div><div className="table-actions"><label className="search-box"><Search size={15} /><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Find a vendor" /></label><button className="square-button" onClick={runAnalysis} disabled={busy || staticDemo} title={staticDemo ? "AI review requires the local API" : "Analyze uploaded documents"}><Sparkles size={16} /></button><button className="square-button" onClick={() => inputRef.current?.click()} title="Add source documents"><Upload size={16} /></button><input ref={inputRef} type="file" hidden multiple accept={staticDemo ? ".txt,.md,.csv" : ".pdf,.docx,.txt,.md,.csv"} onChange={(e) => { void handleUpload(e.target.files); e.target.value = ""; }} /></div></div>
               <div className="compare-card">
                 <div className="compare-header"><div className="compare-label"><Filter size={14} /> REQUIREMENTS</div>{filteredVendors.map((v) => <button className="vendor-head" key={v.id} onClick={() => setSelectedVendor(v.id)}><span className={`vendor-logo ${v.color}`}>{v.short}</span><span><b>{v.name}</b><small>{v.tagline}</small></span><ArrowUpRight size={14} /></button>)}</div>
                 <div className="score-row"><div className="score-label"><b>Evidence alignment</b><small>Weighted against your criteria</small></div>{filteredVendors.map((v) => <button key={v.id} className="score-cell" onClick={() => setSelectedVendor(v.id)}><span className="score-number">{scoreFor(v.id)}<small>%</small></span><span className="score-track"><i style={{ width: `${scoreFor(v.id)}%` }} /></span><span className="score-caption">{scoreFor(v.id) >= 75 ? "Strong evidence" : scoreFor(v.id) >= 55 ? "Some gaps" : "Needs review"}</span></button>)}</div>
@@ -210,7 +219,7 @@ function App() {
                 })}</div>)}
                 <div className="compare-footer"><span><Info size={14} /> Scores summarize evidence coverage, not vendor quality.</span><button onClick={resetDemo}>Reset demo</button></div>
               </div>
-              <div className="bottom-note"><span className="note-spark"><Sparkles size={15} /></span><p><b>AI can organize evidence. You make the call.</b><span>Every finding links to source text. Verify quotes and resolve conflicts before using a recommendation.</span></p><button onClick={runAnalysis} disabled={busy}>{busy ? "Reviewing…" : "Run evidence review"}<ArrowRight size={15} /></button></div>
+              <div className="bottom-note"><span className="note-spark"><Sparkles size={15} /></span><p><b>{staticDemo ? "Public demo: sample evidence is ready to review." : "AI can organize evidence. You make the call."}</b><span>{staticDemo ? "AI analysis and PDF/DOCX extraction are available with the local FastAPI backend." : "Every finding links to source text. Verify quotes and resolve conflicts before using a recommendation."}</span></p><button onClick={runAnalysis} disabled={busy || staticDemo} title={staticDemo ? "Run the local API to enable AI review" : "Run evidence review"}>{busy ? "Reviewing…" : staticDemo ? "AI review needs API" : "Run evidence review"}<ArrowRight size={15} /></button></div>
             </div>
 
             <aside className="insights-column">
@@ -234,7 +243,7 @@ function App() {
 }
 
 function SourcesPage({ sources, vendors: vendorList, onUpload, busy, onAssign, onOpen, inputRef, handleUpload }: { sources: SourceDocument[]; vendors: typeof vendors; onUpload: () => void; busy: boolean; onAssign: (id: string, vendorId: string) => void; onOpen: (vendorId: string) => void; inputRef: React.RefObject<HTMLInputElement | null>; handleUpload: (files: FileList | null) => Promise<void> }) {
-  return <section className="subpage"><div className="subpage-heading"><div><div className="eyebrow">DECISION 01 <span className="eyebrow-sep">/</span> EVIDENCE LIBRARY</div><h1>Source documents</h1><p>Every finding should lead back to a passage a reviewer can verify.</p></div><div><button className="button primary" onClick={onUpload} disabled={busy}><CloudUpload size={16} /> {busy ? "Extracting…" : "Add documents"}</button><input ref={inputRef} type="file" hidden multiple accept=".pdf,.docx,.txt,.md,.csv" onChange={(e) => { void handleUpload(e.target.files); e.target.value = ""; }} /></div></div><div className="source-callout"><span><LockKeyhole size={16} /></span><p><b>Browser-local demo storage</b><small>The API extracts text without saving files. Extracted text stays in this browser. Running AI review sends it to your configured model provider.</small></p></div><div className="source-table"><div className="source-table-head"><span>DOCUMENT</span><span>VENDOR</span><span>ADDED</span><span>STATUS</span><span /></div>{sources.map((source) => <div className="source-table-row" key={source.id}><button className="source-name" onClick={() => onOpen(source.vendorId)}><span className="source-file-icon"><FileText size={17} /></span><span><b>{source.name}</b><small>{Math.max(1, Math.ceil(source.text.length / 2600))} pages · Extracted text available</small></span></button><select value={source.vendorId} onChange={(e) => onAssign(source.id, e.target.value)}><option value="uploaded">Unassigned</option>{vendorList.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}</select><span className="source-date">{source.createdAt}</span><span className="source-status"><CheckCircle2 size={13} /> Ready</span><button className="icon-button tiny" title="Open evidence"><ArrowUpRight size={15} /></button></div>)}</div><div className="upload-drop" onClick={onUpload}><CloudUpload size={21} /><b>Drop another document here</b><span>PDF, DOCX, TXT, Markdown, or CSV · up to 10 MB</span><button className="text-action">Choose files <ArrowRight size={14} /></button></div><p className="source-footnote"><Info size={13} /> Scanned PDFs need OCR before text can be reviewed. Extraction quality depends on document formatting.</p></section>;
+  return <section className="subpage"><div className="subpage-heading"><div><div className="eyebrow">DECISION 01 <span className="eyebrow-sep">/</span> EVIDENCE LIBRARY</div><h1>Source documents</h1><p>Every finding should lead back to a passage a reviewer can verify.</p></div><div><button className="button primary" onClick={onUpload} disabled={busy}><CloudUpload size={16} /> {busy ? "Extracting…" : "Add documents"}</button><input ref={inputRef} type="file" hidden multiple accept={staticDemo ? ".txt,.md,.csv" : ".pdf,.docx,.txt,.md,.csv"} onChange={(e) => { void handleUpload(e.target.files); e.target.value = ""; }} /></div></div><div className="source-callout"><span><LockKeyhole size={16} /></span><p><b>Browser-local demo storage</b><small>{staticDemo ? "Extracted text stays in this browser. Public demo supports TXT, Markdown, and CSV only." : "The API extracts text without saving files. Extracted text stays in this browser. Running AI review sends it to your configured model provider."}</small></p></div><div className="source-table"><div className="source-table-head"><span>DOCUMENT</span><span>VENDOR</span><span>ADDED</span><span>STATUS</span><span /></div>{sources.map((source) => <div className="source-table-row" key={source.id}><button className="source-name" onClick={() => onOpen(source.vendorId)}><span className="source-file-icon"><FileText size={17} /></span><span><b>{source.name}</b><small>{Math.max(1, Math.ceil(source.text.length / 2600))} pages · Extracted text available</small></span></button><select value={source.vendorId} onChange={(e) => onAssign(source.id, e.target.value)}><option value="uploaded">Unassigned</option>{vendorList.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}</select><span className="source-date">{source.createdAt}</span><span className="source-status"><CheckCircle2 size={13} /> Ready</span><button className="icon-button tiny" title="Open evidence"><ArrowUpRight size={15} /></button></div>)}</div><div className="upload-drop" onClick={onUpload}><CloudUpload size={21} /><b>Drop another document here</b><span>{staticDemo ? "TXT, Markdown, or CSV · up to 10 MB" : "PDF, DOCX, TXT, Markdown, or CSV · up to 10 MB"}</span><button className="text-action">Choose files <ArrowRight size={14} /></button></div><p className="source-footnote"><Info size={13} /> Scanned PDFs need OCR before text can be reviewed. Extraction quality depends on document formatting.</p></section>;
 }
 
 function ActivityPage({ reviewed, sources, assessments }: { reviewed: boolean; sources: number; assessments: number }) {

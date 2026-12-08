@@ -17,6 +17,11 @@ Most AI demos optimize for a convincing answer. ProofPath makes a different bet:
 - Server-side exact quote and page validation before model findings reach the UI.
 - Human review controls, conflict states, a local approval gate, a decision activity view, and a text export.
 - Browser-local persistence for demo state. The extraction API does not persist uploaded files or extracted text.
+- A static GitHub Pages build for the public demo. It supports browser-local review and TXT/Markdown/CSV import; the FastAPI-backed local version adds AI review and PDF/DOCX extraction.
+
+## Public demo
+
+The public demo is served from GitHub Pages after the `Deploy ProofPath demo` workflow completes. It uses fictional proposals and browser-local storage. Do not upload confidential documents. AI analysis and PDF/DOCX extraction are available only when running the local API.
 
 ## Run locally
 
